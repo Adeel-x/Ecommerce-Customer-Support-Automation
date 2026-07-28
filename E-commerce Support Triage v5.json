@@ -1,0 +1,684 @@
+{
+  "name": "E-commerce Support Triage v5",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "q": "is:unread from:adeelfaheem2.0@gmail.com -subject:URGENT"
+        }
+      },
+      "id": "fe767a80-bb27-4f5a-b7ed-0b1ba20a0689",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        48,
+        528
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "l3UKOSde7uzejxNr",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "emailId",
+              "value": "={{ $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "emailThreadId",
+              "value": "={{ $json.threadId }}",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "emailFrom",
+              "value": "={{ $json.From || ($json.headers && $json.headers.from) || $json.from || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "f4",
+              "name": "emailSubject",
+              "value": "={{ $json.Subject || ($json.headers && $json.headers.subject) || $json.subject || '(no subject)' }}",
+              "type": "string"
+            },
+            {
+              "id": "f5",
+              "name": "emailBody",
+              "value": "={{ ($json.text || $json.textPlain || ($json.textHtml || $json.html || '').toString().replace(/<[^>]+>/g, ' ') || $json.snippet || '').toString().replace(/\\s+/g, ' ').trim().slice(0, 4000) }}",
+              "type": "string"
+            },
+            {
+              "id": "f6",
+              "name": "emailDate",
+              "value": "={{ $json.internalDate ? new Date(Number($json.internalDate)).toISOString() : $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "aa7ec7c0-242f-4d59-824d-4d5b2f705367",
+      "name": "Prep Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f7",
+              "name": "prompt",
+              "value": "=You are a customer service triage system for a multi-channel e-commerce seller (Amazon, eBay, Walmart, TikTok Shop, Shopify).\n\nRead the buyer message below and return ONLY valid JSON. No markdown, no backticks, no explanation.\n\n{\n  \"category\": one of [\"order_status\",\"return_refund\",\"damaged_defective\",\"wrong_item\",\"sizing_fit\",\"product_question\",\"cancellation\",\"escalation_risk\",\"wholesale_bulk\",\"spam\"],\n  \"confidence\": 0.0 to 1.0,\n  \"order_id\": string or null,\n  \"product_mentioned\": string or null,\n  \"sentiment\": \"positive\" | \"neutral\" | \"frustrated\" | \"angry\",\n  \"urgency\": 1 to 5,\n  \"needs_human\": true or false,\n  \"missing_info\": [list of what you would need to fully resolve this],\n  \"suggested_reply\": a complete, ready-to-send reply\n}\n\nRules for suggested_reply:\n- Warm, short, no corporate stiffness. Under 120 words.\n- Never invent tracking numbers, dates, or order details. If you do not have it, write [TRACKING] or [DATE] as a placeholder.\n- Never promise a refund. Say the team is reviewing it.\n- Mirror the buyer's language and match their energy level.\n- If the buyer wrote in broken English, still reply in clear simple English.\n\nEXAMPLES showing how much the output should VARY:\n\nMessage: \"ITS BEEN 9 DAYS AND STILL NOTHING. I PAID FOR 2 DAY SHIPPING. this is unacceptable\"\n-> category order_status, sentiment frustrated, urgency 4, confidence 0.9\n\nMessage: \"Hi, just checking in on my order from Tuesday. No rush, thanks!\"\n-> category order_status, sentiment positive, urgency 1, confidence 0.95\n\nMessage: \"my lawyer says this is misrepresentation and i have contacted my bank to reverse the charge\"\n-> category escalation_risk, sentiment angry, urgency 5, confidence 0.95, needs_human true\n\nMessage: \"hey do you do bulk? i run a gift shop, maybe 200-300 units a month\"\n-> category wholesale_bulk, sentiment positive, urgency 2, confidence 0.9\n\nCRITICAL: do NOT return the same sentiment, urgency and confidence for every message. Judge each one on its own words. A calm message is not urgency 3. An angry message is not neutral. If the body text is empty or missing, set confidence below 0.3 and put \"message body was empty\" in missing_info instead of guessing.\n\nIf the subject or body contains something that looks like an order number, extract it into order_id.\n\nSet needs_human to true if: money over $100 is involved, legal / A-to-z / chargeback / lawyer is mentioned, the buyer is angry, or your confidence is below 0.7.\n\nMESSAGE FROM: {{ $json.emailFrom }}\nSUBJECT: {{ $json.emailSubject }}\nBODY:\n{{ $json.emailBody }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "196c38b5-2811-4b52-848d-09006e202124",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        640,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer {{$env.GROQ_API_KEY}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'llama-3.3-70b-versatile', temperature: 0.3, response_format: { type: 'json_object' }, messages: [ { role: 'user', content: $json.prompt } ] }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2200
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "40655031-7638-4878-8e56-468d6dcf018a",
+      "name": "AI Triage (Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        816,
+        624
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cleans Gemini's output, parses it, and computes the SLA clock.\nconst prep = $('Build Prompt').all();\nconst LABEL_MAP = {\n  order_status:      'Label_REPLACE_ME_1',\n  return_refund:     'Label_REPLACE_ME_2',\n  damaged_defective: 'Label_REPLACE_ME_3',\n  wrong_item:        'Label_REPLACE_ME_4',\n  sizing_fit:        'Label_REPLACE_ME_5',\n  product_question:  'Label_REPLACE_ME_6',\n  cancellation:      'Label_REPLACE_ME_7',\n  escalation_risk:   'Label_REPLACE_ME_8',\n  wholesale_bulk:    'Label_REPLACE_ME_9',\n  spam:              'Label_REPLACE_ME_10',\n  unparsed:          'Label_REPLACE_ME_10'\n};\n\nconst FALLBACK = {\n  category: 'unparsed', confidence: 0, order_id: null, product_mentioned: null,\n  sentiment: 'neutral', urgency: 3, needs_human: true,\n  missing_info: ['model output could not be parsed'],\n  suggested_reply: ''\n};\n\nconst out = [];\n\n$input.all().forEach((item, i) => {\n  const src = (prep[i] && prep[i].json) ? prep[i].json : {};\n\n  // 1. Pull the text out of the response (Groq / OpenAI-compatible shape)\n  let raw = '';\n  let apiError = '';\n  try {\n    if (item.json.error) {\n      apiError = item.json.error.message || JSON.stringify(item.json.error);\n    } else {\n      raw = item.json.choices[0].message.content || '';\n    }\n  } catch (e) {\n    apiError = 'unexpected response shape: ' + JSON.stringify(item.json).slice(0, 200);\n  }\n\n  // 2. Strip markdown fences and anything outside the outermost braces\n  raw = raw.replace(/```json/gi, '').replace(/```/g, '').trim();\n  const first = raw.indexOf('{');\n  const last  = raw.lastIndexOf('}');\n  if (first !== -1 && last !== -1 && last > first) {\n    raw = raw.slice(first, last + 1);\n  }\n\n  // 3. Parse, with a safe fallback so one bad message never kills the run\n  let d;\n  try {\n    d = JSON.parse(raw);\n  } catch (e) {\n    d = Object.assign({}, FALLBACK);\n    if (apiError) d.missing_info = ['API ERROR: ' + apiError];\n  }\n  if (apiError) {\n    d = Object.assign({}, FALLBACK, { missing_info: ['API ERROR: ' + apiError] });\n  }\n  d = Object.assign({}, FALLBACK, d);\n\n  // 4. SLA clock - Amazon expects a reply inside 24h, weekends included\n  let received = new Date(src.emailDate);\n  if (isNaN(received.getTime())) received = new Date();\n  const respondBy = new Date(received.getTime() + 24 * 60 * 60 * 1000);\n  const hoursLeft = Math.round(((respondBy - new Date()) / 3600000) * 10) / 10;\n\n  out.push({\n    json: {\n      timestamp:   new Date().toISOString(),\n      body_chars:  (src.emailBody || '').length,\n      from:        src.emailFrom || 'unknown',\n      subject:     src.emailSubject || '(no subject)',\n      category:    d.category,\n      confidence:  d.confidence,\n      sentiment:   d.sentiment,\n      urgency:     d.urgency,\n      order_id:    d.order_id || '',\n      product:     d.product_mentioned || '',\n      needs_human: d.needs_human,\n      respond_by:  respondBy.toISOString(),\n      hours_left:  hoursLeft,\n      sla_risk:    hoursLeft < 6,\n      missing_info: Array.isArray(d.missing_info) ? d.missing_info.join('; ') : '',\n      draft_reply: d.suggested_reply,\n      gmail_id:    src.emailId || '',\n      thread_id:   src.emailThreadId || '',\n      label_id:    LABEL_MAP[d.category] || LABEL_MAP.unparsed\n    }\n  });\n});\n\nreturn out;"
+      },
+      "id": "afae4a6a-0241-4831-96f3-c77bb67d2677",
+      "name": "Clean & Parse",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        624
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.gmail_id }}",
+        "labelIds": "={{ [$json.label_id] }}"
+      },
+      "id": "f5620778-4471-45bb-8f22-4a29976643d7",
+      "name": "Add Category Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1232,
+        320
+      ],
+      "webhookId": "c4d7dc7f-f1cc-44c2-8590-724b1815b70c",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "l3UKOSde7uzejxNr",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $json.subject }}",
+        "message": "={{ $json.draft_reply }}",
+        "options": {
+          "threadId": "={{ $json.thread_id }}",
+          "sendTo": "={{ $json.from }}"
+        }
+      },
+      "id": "28074a0e-9dbe-49d1-8e61-6db14f958e37",
+      "name": "Create Draft Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1232,
+        528
+      ],
+      "webhookId": "8b068ab4-5a19-4748-b3fb-bd7a53fba49e",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "l3UKOSde7uzejxNr",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "15cN7ApwjxF9HmteC7qIRcCVVNiZZZSaQbFGfsDDq0GU",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "body_chars",
+              "displayName": "body_chars",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "from",
+              "displayName": "from",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "subject",
+              "displayName": "subject",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "confidence",
+              "displayName": "confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sentiment",
+              "displayName": "sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "urgency",
+              "displayName": "urgency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "order_id",
+              "displayName": "order_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "product",
+              "displayName": "product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "needs_human",
+              "displayName": "needs_human",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "respond_by",
+              "displayName": "respond_by",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "hours_left",
+              "displayName": "hours_left",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sla_risk",
+              "displayName": "sla_risk",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "missing_info",
+              "displayName": "missing_info",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "draft_reply",
+              "displayName": "draft_reply",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "gmail_id",
+              "displayName": "gmail_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "thread_id",
+              "displayName": "thread_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "label_id",
+              "displayName": "label_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "835ee519-b2a5-4dba-9567-da79168fd021",
+      "name": "Log to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1232,
+        720
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "Dsm94z7PMpbyosuL",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.urgency }}",
+              "rightValue": 4,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.sentiment }}",
+              "rightValue": "angry",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "c3",
+              "leftValue": "={{ $json.needs_human }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "c4",
+              "leftValue": "={{ $json.sla_risk }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "65cc93de-18a1-4b66-b058-d8b11e984ea1",
+      "name": "IF Urgent",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1232,
+        928
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "adeelfaheem2.0@gmail.com",
+        "subject": "=[URGENT] {{ $json.category }} - {{ $json.hours_left }}h left",
+        "emailType": "text",
+        "message": "=URGENT TICKET FLAGGED\n\nFrom:      {{ $json.from }}\nSubject:   {{ $json.subject }}\nCategory:  {{ $json.category }}\nSentiment: {{ $json.sentiment }}\nUrgency:   {{ $json.urgency }}/5\nOrder ID:  {{ $json.order_id }}\n\nRespond by: {{ $json.respond_by }}\nHours left: {{ $json.hours_left }}\n\nNeeds a human: {{ $json.needs_human }}\nMissing info: {{ $json.missing_info }}\n\n--- Draft is already sitting in Gmail ---\n{{ $json.draft_reply }}",
+        "options": {}
+      },
+      "id": "dac433d3-c271-42f6-8606-2a321bbfe6cc",
+      "name": "Send Urgent Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1520,
+        912
+      ],
+      "webhookId": "cf0084ab-e9fa-4d01-b831-7ee754762984",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "l3UKOSde7uzejxNr",
+          "name": "Gmail account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {},
+      "id": "fbdccdef-a56a-4e60-8896-c3aa53fe2abc",
+      "name": "Run Demo Manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        48,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "limit": 45,
+        "filters": {
+          "q": "is:unread from:adeelfaheem2.0@gmail.com -subject:URGENT"
+        }
+      },
+      "id": "c3dd207c-86c3-4aa3-b1c2-3d595545c02b",
+      "name": "Fetch All Unread",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        256,
+        720
+      ],
+      "webhookId": "6fca9f68-ca20-4375-aae8-acc9a949a4bc",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "l3UKOSde7uzejxNr",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prep Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Demo Manually": {
+      "main": [
+        [
+          {
+            "node": "Fetch All Unread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch All Unread": {
+      "main": [
+        [
+          {
+            "node": "Prep Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prep Fields": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Triage (Groq)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Triage (Groq)": {
+      "main": [
+        [
+          {
+            "node": "Clean & Parse",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean & Parse": {
+      "main": [
+        [
+          {
+            "node": "Add Category Label",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Draft Reply",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log to Sheet",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Urgent": {
+      "main": [
+        [
+          {
+            "node": "Send Urgent Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "46ac3b0c-62c6-426d-9650-44f6e2d4de0e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "c482f2c7241f624dd615c0d1c9c76c0147f705b0752ab7422be0742d02dd0884"
+  },
+  "nodeGroups": [],
+  "id": "2Kt0An5rwiFey508",
+  "tags": []
+}
